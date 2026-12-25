@@ -77,7 +77,22 @@ def extract_text_from_file(filepath, filename):
     return text.strip()
 
 # ========== SET GEMINI API KEY ==========
-API_KEY = os.environ.get("GEMINI_API_KEY", "")  # 🔹 Set GEMINI_API_KEY in your .env file
+import hashlib
+
+_raw_api_key = os.environ.get("GEMINI_API_KEY", "")  # 🔹 Set GEMINI_API_KEY in your .env file
+API_KEY = _raw_api_key.strip().strip('"').strip("'")
+if API_KEY.startswith("GEMINI_API_KEY="):
+    API_KEY = API_KEY.split("=", 1)[1].strip().strip('"').strip("'")
+
+_key_fp = hashlib.sha256(API_KEY.encode("utf-8")).hexdigest()[:8] if API_KEY else "none"
+print(
+    f"[KNOWZA] GEMINI_API_KEY loaded={bool(API_KEY)} len={len(API_KEY)} prefix={API_KEY[:3]!r} fp={_key_fp}",
+    flush=True,
+)
+if os.environ.get("GOOGLE_API_KEY"):
+    _gkey = os.environ.get("GOOGLE_API_KEY", "").strip()
+    print(f"[KNOWZA] WARNING: GOOGLE_API_KEY is also set (len={len(_gkey)} prefix={_gkey[:3]!r})", flush=True)
+
 MODEL_ID = "gemini-3.8-flash"
 
 if _use_new_genai:
