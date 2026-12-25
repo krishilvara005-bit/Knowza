@@ -6,8 +6,11 @@
 
 from flask import Flask, render_template, request, redirect, url_for, session, flash, Response, jsonify
 import sqlite3, time, os, uuid
-from dotenv import load_dotenv
-load_dotenv()
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 from werkzeug.utils import secure_filename
 
 try:
