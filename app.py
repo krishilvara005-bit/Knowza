@@ -93,7 +93,8 @@ if os.environ.get("GOOGLE_API_KEY"):
     _gkey = os.environ.get("GOOGLE_API_KEY", "").strip()
     print(f"[KNOWZA] WARNING: GOOGLE_API_KEY is also set (len={len(_gkey)} prefix={_gkey[:3]!r})", flush=True)
 
-MODEL_ID = "gemini-3.8-flash"
+MODEL_ID = "gemini-3.5-flash-lite"
+MODEL_FALLBACKS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"]
 
 if _use_new_genai:
     client = genai.Client(api_key=API_KEY)
@@ -102,6 +103,43 @@ else:
     genai.configure(api_key=API_KEY)
     model = genai.GenerativeModel(MODEL_ID)
     client = None
+
+def _stream_with_fallback(contents):
+    last_err = None
+    for mid in MODEL_FALLBACKS:
+        emitted = False
+        try:
+            if _use_new_genai:
+                stream = client.models.generate_content_stream(model=mid, contents=contents)
+            else:
+                stream = genai.GenerativeModel(mid).generate_content(contents, stream=True)
+            for chunk in stream:
+                text = getattr(chunk, 'text', None)
+                if text:
+                    emitted = True
+                    yield text
+                    time.sleep(0.01)
+            if emitted:
+                return
+        except Exception as e:
+            last_err = e
+            print(f"[KNOWZA] Model {mid} failed: {e}", flush=True)
+            if emitted:
+                raise
+    if last_err:
+        raise last_err
+
+def _generate_with_fallback(contents):
+    last_err = None
+    for mid in MODEL_FALLBACKS:
+        try:
+            if _use_new_genai:
+                return client.models.generate_content(model=mid, contents=contents)
+            return genai.GenerativeModel(mid).generate_content(contents)
+        except Exception as e:
+            last_err = e
+            print(f"[KNOWZA] Model {mid} failed: {e}", flush=True)
+    raise last_err
 
 # ================== DATABASE INIT ==================
 def init_db():
@@ -176,20 +214,9 @@ def ask_ai():
             Question: {question}
             """
         try:
-            if _use_new_genai:
-                response = client.models.generate_content_stream(
-                    model=MODEL_ID,
-                    contents=prompt_text
-                )
-            else:
-                response = model.generate_content(prompt_text, stream=True)
-
-            for chunk in response:
-                text = getattr(chunk, 'text', None)
-                if text:
-                    yield text
-                    time.sleep(0.01)
+            yield from _stream_with_fallback(prompt_text)
         except Exception as e:
+            print(f"[KNOWZA] /ask error: {e}", flush=True)
             yield f"\n\n**Error:** {e}"
 
     return Response(generate(), mimetype='text/plain')
@@ -255,20 +282,9 @@ Question: {question}
                     contents = [prompt_text] + [types.Part.from_bytes(data=d, mime_type=m) for _, m, d in image_parts]
                 else:
                     contents = [prompt_text] + [{"mime_type": m, "data": d} for _, m, d in image_parts]
-            if _use_new_genai:
-                response = client.models.generate_content_stream(
-                    model=MODEL_ID,
-                    contents=contents
-                )
-            else:
-                response = model.generate_content(contents, stream=True)
-
-            for chunk in response:
-                text = getattr(chunk, 'text', None)
-                if text:
-                    yield text
-                    time.sleep(0.01)
+            yield from _stream_with_fallback(contents)
         except Exception as e:
+            print(f"[KNOWZA] /ask-with-file error: {e}", flush=True)
             yield f"\n\n**Error:** {e}"
 
     return Response(generate(), mimetype='text/plain')
@@ -330,10 +346,7 @@ Return ONLY a JSON array (no markdown, no commentary). Each item must be:
 Rules: exactly 4 options per question without letter prefixes; "answer" is a single letter A-D."""
 
     try:
-        if _use_new_genai:
-            response = client.models.generate_content(model=MODEL_ID, contents=prompt)
-        else:
-            response = model.generate_content(prompt)
+        response = _generate_with_fallback(prompt)
         quiz_data = _parse_quiz_json(response.text)
         if not quiz_data:
             return jsonify({"error": "Could not read the quiz from the AI. Please try again."}), 500
